@@ -1,77 +1,72 @@
-import base64
-import hashlib
-from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from textwrap import wrap
 
-from nonebot_plugin_htmlrender import md_to_pic
+from nonebot.adapters.onebot.v11 import MessageSegment
 from nonebot_plugin_localstore import get_config_dir
 
-from .models import PluginData
+from litebot_utils.render import MAX_ROWS, RenderUnavailable, render_card
 
-dir_path = Path(__file__).parent
-PAGE_DIR = get_config_dir("LiteBot") / "pages"
-PAGE_DIR.mkdir(parents=True, exist_ok=True)
-_md_cache: dict[str, str] = {}
+MAX_PAGE_BYTES = 32 * 1024
 
 
-def get_css_path(style: Literal["light", "dark", ""] = "") -> str:
-    if datetime.now().hour < 7 or datetime.now().hour > 20 or style == "dark":
-        return str(dir_path / "dark.css")
-    else:
-        return str(dir_path / "light.css")
+def local_page(name: str) -> tuple[str, ...]:
+    return read_page(get_config_dir("LiteBot") / "pages", name)
 
 
-def _hash_md(md: str) -> str:
-    return hashlib.sha256(md.encode("utf-8")).hexdigest()
+def read_page(directory: Path, name: str) -> tuple[str, ...]:
+    """Only enumerate immediate regular files. No user input enters a filesystem path."""
+    if directory.is_symlink():
+        raise ValueError("页面目录不可用")
+    directory.mkdir(parents=True, exist_ok=True)
+    pages = {
+        path.stem: path
+        for path in directory.glob("*.md")
+        if not path.is_symlink() and path.is_file()
+    }
+    if name == "list":
+        return tuple(sorted(pages)) or ("暂无页面",)
+    if name not in pages:
+        raise ValueError("页面不存在")
+    with pages[name].open("rb") as file:
+        data = file.read(MAX_PAGE_BYTES + 1)
+    if len(data) > MAX_PAGE_BYTES:
+        raise ValueError("页面过大（上限 32 KiB）")
+    return tuple(data.decode("utf-8-sig").splitlines()) or ("空页面",)
 
 
-async def cached_md_to_pic(md: str, css_path: str) -> str:
-    key = _hash_md(md + css_path)
-    if key in _md_cache:
-        return _md_cache[key + css_path]
+def paginate(lines: tuple[str, ...], page: int) -> tuple[str, ...]:
+    rows = []
+    for line in lines:
+        rows.extend(wrap(line, width=32, break_on_hyphens=False) or [""])
+    size = MAX_ROWS - 1
+    count = max(1, (len(rows) + size - 1) // size)
+    if not 1 <= page <= count:
+        raise ValueError(f"页码超出范围，共 {count} 页")
+    visible = rows[(page - 1) * size : page * size]
+    if count > 1:
+        visible.append(f"  {page}/{count}  ·  末尾加 --page N 翻页")
+    return tuple(visible)
 
-    # 渲染图片，得到 base64
-    base64_img = f"base64://{base64.b64encode(await md_to_pic(md=md, css_path=css_path)).decode()}"
 
-    _md_cache[key + css_path] = base64_img
-    return base64_img
+def parse_page(arg: str) -> tuple[str, int]:
+    parts = arg.rsplit(maxsplit=2)
+    if len(parts) >= 2 and parts[-2] == "--page":
+        if not parts[-1].isdecimal() or len(parts[-1]) > 5:
+            raise ValueError("请输入有效页码")
+        return (parts[0] if len(parts) == 3 else ""), int(parts[-1])
+    return arg, 1
 
 
-def generate_markdown_menus(plugins: list[PluginData]) -> list[str]:
-    """生成 Markdown 菜单列表"""
-    head = (
-        "# LiteBot 菜单\n\n"
-        + "> 这是 LiteBot 的菜单列表，包含所有可用的功能和用法。\n\n"
-    )
-    head += "## 模块列表\n\n"
-    for plugin in plugins:
-        if not plugin.metadata or not plugin.matcher_grouping:
-            continue
-        plugin_name = plugin.metadata.name
-        plugin_desc = plugin.metadata.description or "无描述"
-        head += f"\n\n- **{plugin_name}**: {plugin_desc}"
-
-    markdown_menus: list[str] = [head.strip()]
-    for plugin in plugins:
-        if not plugin.matcher_grouping or not plugin.metadata:
-            continue
-
-        plugin_title = f"## {plugin.metadata.name}\n"
-        plugin_description = (
-            f"> {plugin.metadata.description}\n\n"
-            if plugin.metadata.description
-            else ""
-        )
-        plugin_markdown = plugin_title + plugin_description
-        for matchers in plugin.matcher_grouping.values():
-            for matcher_data in matchers:
-                plugin_markdown += (
-                    f"- **{matcher_data.rm_name}**: {matcher_data.rm_desc}"
-                )
-                if matcher_data.rm_usage:
-                    plugin_markdown += f"\n    - 用法: `{matcher_data.rm_usage}`"
-                plugin_markdown += "\n\n"
-        markdown_menus.append(plugin_markdown.strip())
-
-    return markdown_menus
+async def card_message(
+    title: str, lines: tuple[str, ...], page: int = 1, *, plain: bool = False
+) -> MessageSegment:
+    try:
+        rows = paginate(lines, page)
+    except ValueError as exc:
+        return MessageSegment.text(str(exc))
+    if plain:
+        return MessageSegment.text("\n".join((title, *rows)))
+    try:
+        return MessageSegment.image(await render_card(title[:22], rows))
+    except (RenderUnavailable, OSError):
+        return MessageSegment.text("\n".join((title, *rows)))

@@ -5,7 +5,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, Message
 from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 
-from litebot_utils.rule import is_bot_group_admin, is_event_group_admin
+from litebot_utils.rule import is_bot_group_admin, may_manage
 from src.plugins.menu.models import MatcherData
 
 
@@ -63,7 +63,7 @@ def parse_duration(duration_str: str) -> int:
     ).model_dump(),
 ).handle()
 async def unmute_all(bot: Bot, event: GroupMessageEvent, matcher: Matcher) -> None:
-    if not await is_event_group_admin(event, bot):
+    if not await may_manage(event, bot, "group.mute"):
         return
     await bot.set_group_whole_ban(group_id=event.group_id, enable=False)
 
@@ -78,7 +78,7 @@ async def unmute_all(bot: Bot, event: GroupMessageEvent, matcher: Matcher) -> No
     ).model_dump(),
 ).handle()
 async def cmd(bot: Bot, event: GroupMessageEvent) -> None:
-    if not await is_event_group_admin(event, bot):
+    if not await may_manage(event, bot, "group.mute"):
         return
     await bot.set_group_whole_ban(group_id=event.group_id, enable=True)
 
@@ -95,7 +95,7 @@ async def cmd(bot: Bot, event: GroupMessageEvent) -> None:
 async def _(
     bot: Bot, event: GroupMessageEvent, matcher: Matcher, args: Message = CommandArg()
 ):
-    if not await is_event_group_admin(event, bot):
+    if not await may_manage(event, bot, "group.mute"):
         return
     if not await is_bot_group_admin(event, bot):
         return
@@ -122,7 +122,7 @@ async def _(
 async def _(
     bot: Bot, event: GroupMessageEvent, matcher: Matcher, args: Message = CommandArg()
 ):
-    if not await is_event_group_admin(event, bot):
+    if not await may_manage(event, bot, "group.mute"):
         return
     if not await is_bot_group_admin(event, bot):
         return

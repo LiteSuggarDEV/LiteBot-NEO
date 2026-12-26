@@ -1,117 +1,104 @@
-import nonebot
-from nonebot import get_driver, on_command
+import asyncio
+
+from nonebot import on_command
 from nonebot.adapters.onebot.v11 import (
     Bot,
+    GroupMessageEvent,
     Message,
     MessageEvent,
     MessageSegment,
 )
 from nonebot.matcher import Matcher
-from nonebot.params import CommandArg
+from nonebot.params import Command, CommandArg
 
-from litebot_utils.utils import send_forward_msg
-
-from .manager import menu_mamager
+from .manager import menu_manager, menu_view
 from .models import MatcherData
-from .utils import (
-    PAGE_DIR,
-    cached_md_to_pic,
-    generate_markdown_menus,
-    get_css_path,
-)
+from .utils import card_message, local_page, parse_page
 
-command_start = get_driver().config.command_start
 
-md_cmd = on_command(
-    "md",
-    aliases={"markdown"},
-    state=MatcherData(
-        rm_name="md",
-        rm_desc="渲染 Markdown 为图片",
-        rm_usage="md <content>",
-    ).model_dump(),
-)
-
-page_cmd = on_command(
+@on_command(
     "page",
     aliases={"页面"},
     state=MatcherData(
         rm_name="page",
-        rm_desc="显示自定义页面",
-        rm_usage="page <name|list>",
-    ).model_dump(),
-)
-
-
-@page_cmd.handle()
-async def handle_page(matcher: Matcher, args: Message = CommandArg()):
-    arg = args.extract_plain_text().strip()
-    if not arg:
-        await matcher.finish("请输入页面名或 list")
-
-    if arg == "list":
-        if pages := [p.stem for p in PAGE_DIR.glob("*.md")]:
-            await matcher.finish("可用页面:\n" + "\n".join(pages))
-        await matcher.finish("暂无页面")
-
-    page_file = PAGE_DIR / f"{arg}.md"
-    if not page_file.exists():
-        await matcher.finish("页面不存在")
-
-    md_text = page_file.read_text(encoding="utf-8")
-    img = await cached_md_to_pic(md=md_text, css_path=str(get_css_path()))
-    await matcher.finish(MessageSegment.image(file=img))
-
-
-@md_cmd.handle()
-async def handle_md(matcher: Matcher, args: Message = CommandArg()):
-    md_text = args.extract_plain_text().strip()
-    if not md_text:
-        await matcher.finish("请输入 Markdown 内容")
-
-    img = await cached_md_to_pic(md=md_text, css_path=str(get_css_path()))
-    await matcher.finish(MessageSegment.image(file=img))
-
-
-@nonebot.on_fullmatch(
-    tuple(
-        [f"{prefix}menu" for prefix in command_start]
-        + [f"{prefix}菜单" for prefix in command_start]
-        + [f"{prefix}help" for prefix in command_start]
-    ),
-    state=MatcherData(
-        rm_name="Menu",
-        rm_desc="展示菜单",
-        rm_usage="menu",
+        rm_desc="查看本地静态页面",
+        rm_usage="page <name|list> [--page N]",
+        rm_image=True,
     ).model_dump(),
 ).handle()
-async def show_menu(matcher: Matcher, bot: Bot, event: MessageEvent):
-    """显示菜单"""
-    if not menu_mamager.plugins:
-        await matcher.finish("菜单加载失败，请检查日志")
-
-    markdown_menus = generate_markdown_menus(menu_mamager.plugins)
-
-    if not markdown_menus:
-        await matcher.finish("没有可用的菜单")
-
-    markdown_menus_pics = [
-        MessageSegment.image(
-            file=await cached_md_to_pic(
-                md=markdown_menus_string, css_path=get_css_path()
-            )
-        )
-        for markdown_menus_string in markdown_menus
-    ] + [
-        MessageSegment.text(
-            "LiteBot开源地址：https://github.com/LiteSuggarDEV/LiteBot-NEO/"
-        )
-    ]
-
-    await send_forward_msg(
-        bot,
-        event,
-        name="LiteBot 菜单",
-        uin=str(bot.self_id),
-        msgs=markdown_menus_pics,
+async def handle_page(matcher: Matcher, args: Message = CommandArg()):
+    try:
+        name, page = parse_page(args.extract_plain_text().strip())
+        name = name or "list"
+        lines = await asyncio.to_thread(local_page, name)
+    except (OSError, UnicodeError):
+        await matcher.finish("页面读取失败，请检查本地文件与 UTF-8 编码")
+    except ValueError as exc:
+        await matcher.finish(MessageSegment.text(str(exc)))
+    await matcher.finish(
+        await card_message("可用页面" if name == "list" else name, lines, page)
     )
+
+
+@on_command(
+    "menu",
+    aliases={"菜单"},
+    state=MatcherData(
+        rm_name="菜单",
+        rm_desc="查看工具分类",
+        rm_usage="menu [分类或编号] [--page N]",
+        rm_image=True,
+    ).model_dump(),
+).handle()
+@on_command(
+    "help",
+    aliases={"帮助"},
+    state=MatcherData(
+        rm_name="帮助", rm_desc="查看命令用法", rm_usage="help [命令]", rm_image=True
+    ).model_dump(),
+).handle()
+@on_command(
+    "search",
+    aliases={"搜索"},
+    state=MatcherData(
+        rm_name="搜索",
+        rm_desc="搜索可用工具",
+        rm_usage="search <关键词> [--page N]",
+        rm_image=True,
+    ).model_dump(),
+).handle()
+async def show_menu(
+    matcher: Matcher,
+    bot: Bot,
+    event: MessageEvent,
+    command: tuple[str, ...] = Command(),
+    args: Message = CommandArg(),
+):
+    from litebot_utils.access import role
+    from litebot_utils.policy import disabled
+    from litebot_utils.settings import settings
+
+    try:
+        arg, page = parse_page(args.extract_plain_text().strip())
+    except ValueError as exc:
+        await matcher.finish(MessageSegment.text(str(exc)))
+    mode = {"菜单": "menu", "搜索": "search", "帮助": "help"}.get(
+        command[0], command[0]
+    )
+    plain = matcher.state.get("_plain_only", False)
+    items = menu_manager.visible(
+        await role(bot, event),
+        group=isinstance(event, GroupMessageEvent),
+        blocked=await disabled(event.group_id)
+        if isinstance(event, GroupMessageEvent)
+        else frozenset(),
+        network=settings().network.enabled and not plain,
+    )
+    if plain:
+        items = [
+            it
+            for it in items
+            if not it.rm_image or it.command in {"menu", "help", "search", "status"}
+        ]
+    title, lines = menu_view(items, mode, arg)
+    await matcher.finish(await card_message(title, lines, page, plain=plain))

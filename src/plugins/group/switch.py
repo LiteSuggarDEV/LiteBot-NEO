@@ -8,12 +8,13 @@ from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot_plugin_orm import get_session
 
-from litebot_utils.models import get_or_create_group_config
+from litebot_utils.models import commit_group_config, get_or_create_group_config
 from litebot_utils.rule import is_event_group_admin
 from src.plugins.menu.models import MatcherData
 
 switch = on_command(
     "switch",
+    priority=2,
     state=MatcherData(
         rm_name="切换LiteBot启用状态",
         rm_desc="切换LiteBot启用状态",
@@ -43,11 +44,11 @@ async def _(
             )
         elif str_arg in ("on", "enable", "开启"):
             config.switch = True
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("✅ 已开启本群LiteBot！")
         elif str_arg in ("off", "disable", "关闭"):
             config.switch = False
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("✅ 已关闭本群LiteBot！")
         else:
             await matcher.finish("⚠️ 请输入正确参数！")

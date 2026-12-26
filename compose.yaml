@@ -1,0 +1,30 @@
+services:
+  litebot:
+    build: .
+    image: litebot-neo:0.2.0
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "14321"
+      SQLALCHEMY_DATABASE_URL: sqlite+aiosqlite:////app/data/data.db
+      LOCALSTORE_CONFIG_DIR: /app/config
+    ports:
+      - "127.0.0.1:14321:14321"
+    volumes:
+      - data:/app/data
+      - config:/app/config
+      - type: bind
+        source: ./config.toml
+        target: /app/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
+  config:

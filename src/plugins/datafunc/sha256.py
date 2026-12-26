@@ -1,24 +1,5 @@
-import hashlib
+from .register import register
 
-from nonebot import on_command
-from nonebot.adapters.onebot.v11 import Message
-from nonebot.matcher import Matcher
-from nonebot.params import CommandArg
-
-from src.plugins.menu.models import MatcherData
-
-
-@on_command(
-    "sha256",
-    aliases={"sha256加密", "SHA256"},
-    state=MatcherData(
-        rm_desc="SHA256加密", rm_name="SHA256加密", rm_usage="SHA256 <text>"
-    ).model_dump(),
-).handle()
-async def sha256_runner(matcher: Matcher, args: Message = CommandArg()):
-    text = args.extract_plain_text().strip()
-    if not text:
-        await matcher.finish("请输入要加密的文本")
-    lib = hashlib.sha256()
-    lib.update(text.encode("utf-8"))
-    await matcher.finish(lib.hexdigest())
+sha256_runner = register(
+    "sha256", "SHA256 摘要", "<文本>", "abc", "sha256加密", "SHA256"
+)

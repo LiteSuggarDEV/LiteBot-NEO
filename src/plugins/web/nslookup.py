@@ -1,55 +1,49 @@
-import contextlib
-from ipaddress import IPv4Address, ip_address
+import asyncio
 
-import dns.resolver
 from nonebot import on_command
-from nonebot.adapters.onebot.v11 import Message, MessageEvent, MessageSegment
+from nonebot.adapters.onebot.v11 import Message
 from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 
+from litebot_utils.network.dns import RECORDS, lookup
+from litebot_utils.network.policy import domain_name
 from src.plugins.menu.models import MatcherData
 
+from .utils import result_message
 
-def nslookup_all_records(domain):
-    record_types = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "SRV"]
-    results = []
 
-    for record_type in record_types:
-        try:
-            answers = dns.resolver.resolve(domain, record_type)
-            results.extend([f"{record_type} 记录: {answer}" for answer in answers])
-        except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-            results.append(f"{record_type} 记录: 未找到或不存在")
-        except Exception as e:
-            results.append(f"{record_type} 记录: 错误 - {e!s}")
-
-    return results
+async def _record(domain: str, kind: str) -> str:
+    try:
+        result = await lookup(domain, kind)
+    except Exception:
+        return f"{kind}：查询失败或超时"
+    if result.error:
+        return f"{kind}：{result.error}"
+    return f"{kind} (TTL {result.ttl}s)：" + ", ".join(result.records)
 
 
 @on_command(
     "nslookup",
-    aliases={"ns", "nsl"},
+    aliases={"ns", "nsl", "dns"},
     state=MatcherData(
+        rm_network=True,
+        rm_category="network",
+        rm_max_length=270,
+        rm_aliases=("nslookup", "ns", "nsl"),
         rm_name="nslookup",
         rm_desc="域名记录查询",
-        rm_usage="nslookup <域名/子域名>",
+        rm_usage="dns <域名> [A|AAAA|CNAME|MX|NS|TXT|SOA|SRV|ALL]",
     ).model_dump(),
 ).handle()
-async def nslookup_runner(
-    event: MessageEvent, matcher: Matcher, args: Message = CommandArg()
-):
-    location = args.extract_plain_text()
-    if "gov.cn" in location:
-        await matcher.send("你 很 刑 啊")
-    if not location:
-        await matcher.send("请输入地址！格式<域名/子域名>")
-        return
-    with contextlib.suppress(ValueError):
-        ip = ip_address(location)
-        return await matcher.send(
-            f"这是一个IP{'v4' if isinstance(ip, IPv4Address) else 'v6'}地址"
-        )
-    message = MessageSegment.text(f"域名{location}的记录：\n")
-    for object in nslookup_all_records(location):
-        message += MessageSegment.text(f"{object}\n")
-    await matcher.send(message)
+async def nslookup_runner(matcher: Matcher, args: Message = CommandArg()):
+    parts = args.extract_plain_text().strip().split(maxsplit=1)
+    kind = parts[1].upper() if len(parts) == 2 else "ALL"
+    if not parts or kind not in (*RECORDS, "ALL"):
+        await matcher.finish("用法：/dns <域名> [A|AAAA|CNAME|MX|NS|TXT|SOA|SRV|ALL]")
+    try:
+        host = domain_name(parts[0], service=kind == "SRV")
+    except ValueError:
+        await matcher.finish("域名格式错误")
+    kinds = RECORDS if kind == "ALL" else (kind,)
+    records = await asyncio.gather(*(_record(host, record) for record in kinds))
+    await matcher.finish(result_message(f"域名：{host}\n" + "\n".join(records)))

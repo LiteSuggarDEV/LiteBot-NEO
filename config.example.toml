@@ -1,0 +1,20 @@
+# Copy to config.toml. Environment overrides: LITEBOT_NETWORK__ENABLED=false
+[security]
+safe_mode = false
+max_input_length = 4096
+max_output_length = 4096
+
+[network]
+enabled = true
+timeout = 10
+connect_timeout = 3
+max_concurrency = 20
+max_response_size = 2097152
+
+[rate_limit]
+enabled = true
+interval = 10
+user_capacity = 10
+group_capacity = 60
+network_capacity = 3
+image_capacity = 2

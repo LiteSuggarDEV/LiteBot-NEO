@@ -10,8 +10,6 @@ from litebot_utils.models import get_or_create_group_config
 require("menu")
 require("nonebot_plugin_orm")
 
-from nonebot_plugin_orm import get_session
-
 from . import (
     bad_words,
     join_manager,
@@ -55,8 +53,6 @@ on_off_checker = on_message(priority=3, block=False)
 
 @on_off_checker.handle()
 async def checher(event: GroupMessageEvent, matcher: Matcher):
-    async with get_session() as session:
-        config, _ = await get_or_create_group_config(event.group_id)
-        session.add(config)
-        if not config.switch:
-            matcher.stop_propagation()
+    config, _ = await get_or_create_group_config(event.group_id)
+    if not config.switch:
+        matcher.stop_propagation()

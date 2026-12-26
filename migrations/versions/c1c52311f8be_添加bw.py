@@ -28,7 +28,12 @@ def upgrade(name: str = "") -> None:
         batch_op.add_column(sa.Column("badwords_check", sa.Boolean(), nullable=True))
         batch_op.add_column(sa.Column("custom_badwords", sa.JSON(), nullable=True))
         batch_op.add_column(
-            sa.Column("badwords_check_mode", sa.String(length=20), nullable=False)
+            sa.Column(
+                "badwords_check_mode",
+                sa.String(length=20),
+                nullable=False,
+                server_default="builtin",
+            )
         )
         batch_op.drop_column("anti_spam")
         batch_op.drop_column("nailong")

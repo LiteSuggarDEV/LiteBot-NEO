@@ -1,7 +1,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import aiofiles
 import yaml
@@ -17,13 +17,12 @@ config_dir = get_config_dir("LiteBot")
 
 class Config(BaseModel):
     rate_limit: int = 3
-    admins: list[int] = [
-        3196373166,
-    ]
-    notify_group: list[int] = [
-        1002495699,
-    ]
-    public_group: int = 1002495699
+    admins: list[int] = []
+    notify_group: list[int] = []
+    public_group: int = 0
+    grants: dict[
+        int, dict[int, set[Literal["group.mute", "group.kick", "group.config"]]]
+    ] = {}
 
 
 @dataclass
@@ -37,7 +36,10 @@ class ConfigManager:
     def __post_init__(self):
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         self._load_config_sync()
-        self._watch_task = asyncio.create_task(self._watch_config())
+
+    def start(self) -> None:
+        if not self._watch_task:
+            self._watch_task = asyncio.create_task(self._watch_config())
 
     def _load_config_sync(self) -> None:
         logger.info(f"正在加载配置文件: {self.config_path}")
@@ -49,7 +51,7 @@ class ConfigManager:
 
     def _save_config_sync(self) -> None:
         with self.config_path.open("w", encoding="utf-8") as f:
-            yaml.safe_dump(self._config.model_dump(), f, allow_unicode=True)
+            yaml.safe_dump(self._config.model_dump(mode="json"), f, allow_unicode=True)
 
     async def _watch_config(self) -> None:
         async for changes in awatch(self.config_path):
@@ -63,7 +65,7 @@ class ConfigManager:
     async def load_config(self) -> None:
         async with self._lock:
             if not self.config_path.exists():
-                await self.save_config()
+                await asyncio.to_thread(self._save_config_sync)
             else:
                 async with aiofiles.open(self.config_path, encoding="utf-8") as f:
                     content = await f.read()
@@ -76,20 +78,16 @@ class ConfigManager:
 
     async def save_config(self) -> None:
         async with self._lock:
-            data = yaml.safe_dump(self._config.model_dump(), allow_unicode=True)
+            data = yaml.safe_dump(
+                self._config.model_dump(mode="json"), allow_unicode=True
+            )
             async with aiofiles.open(self.config_path, "w", encoding="utf-8") as f:
                 await f.write(data)
 
     async def override_config(self, config: Config) -> None:
-        safe_old = self._safe_dump(self._config)
-        safe_new = self._safe_dump(config)
-        logger.warning(
-            "正在覆写配置文件!\n原始值:\n%s\n修改后:\n%s", safe_old, safe_new
-        )
-
         async with self._lock:
             self._config = Config.model_validate(config)
-            await self.save_config()
+            await asyncio.to_thread(self._save_config_sync)
 
     def get_config(self) -> Config:
         return self._config
@@ -97,13 +95,6 @@ class ConfigManager:
     @property
     def config(self) -> Config:
         return self._config
-
-    @staticmethod
-    def _safe_dump(config: Config) -> str:
-        config_dict = config.model_dump()
-        if "admins" in config_dict:
-            config_dict["admins"] = ["***"]
-        return yaml.safe_dump(config_dict, allow_unicode=True)
 
     @classmethod
     def instance(cls) -> "ConfigManager":
