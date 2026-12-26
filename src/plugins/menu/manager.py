@@ -14,6 +14,9 @@ register_cache("menu", render_cache)
 
 CATEGORIES = {
     "data": "数据处理",
+    "crypto": "古典密码与编码",
+    "misc": "文件与音频分析",
+    "steg": "图层与图像分析",
     "dev": "开发工具",
     "network": "网络信息",
     "calc": "数值计算",

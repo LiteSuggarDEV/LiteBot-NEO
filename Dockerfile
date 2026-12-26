@@ -1,9 +1,17 @@
 FROM ghcr.io/astral-sh/uv:0.11.28 AS uv
 FROM python:3.12-slim-bookworm
 
-ENV PYTHONDONTWRITEBYTECODE=1     PYTHONUNBUFFERED=1     PATH="/app/.venv/bin:$PATH"     LITEBOT_FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc     SQLALCHEMY_DATABASE_URL=sqlite+aiosqlite:////app/data/data.db
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    LITEBOT_FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc \
+    SQLALCHEMY_DATABASE_URL=sqlite+aiosqlite:////app/data/data.db
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk     && rm -rf /var/lib/apt/lists/*     && groupadd --gid 10001 litebot     && useradd --create-home --uid 10001 --gid litebot litebot     && install -d -o litebot -g litebot /app/data /app/config /app/logs /app/cache
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 litebot \
+    && useradd --create-home --uid 10001 --gid litebot litebot \
+    && install -d -o litebot -g litebot /app/data /app/config /app/logs /app/cache
 
 COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock uv.toml README.md ./

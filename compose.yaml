@@ -1,7 +1,7 @@
 services:
   litebot:
     build: .
-    image: litebot-neo:0.2.0
+    image: litebot-neo:0.3.0
     restart: unless-stopped
     init: true
     env_file: .env

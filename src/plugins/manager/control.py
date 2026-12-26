@@ -139,6 +139,8 @@ def available() -> dict[str, str]:
             if not (cls.module_name or "").startswith(
                 (
                     "src.plugins.datafunc",
+                    "src.plugins.crypto",
+                    "src.plugins.misc",
                     "src.plugins.web",
                     "src.plugins.nonebot_plugin_mclib",
                 )

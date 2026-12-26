@@ -18,3 +18,12 @@ user_capacity = 10
 group_capacity = 60
 network_capacity = 3
 image_capacity = 2
+
+[misc]
+enabled = true
+max_file_size = 10485760
+max_concurrency = 2
+task_timeout = 10
+session_ttl = 300
+max_files_per_user = 3
+max_total_storage = 104857600

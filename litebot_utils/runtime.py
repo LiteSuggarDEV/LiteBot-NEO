@@ -60,7 +60,7 @@ def status_text(detail: bool = False) -> str:
     elapsed = int(time.monotonic() - started)
     average = sum(latency) / max(1, len(latency))
     lines = [
-        "LiteBot NEO · v0.2.0",
+        "LiteBot NEO · v0.3.0",
         f"运行 {elapsed // 86400} 天 {elapsed // 3600 % 24} 小时 {elapsed // 60 % 60} 分钟",
         f"今日调用 (UTC) {totals().total()} · 平均 {average:.1f} ms",
     ]

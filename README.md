@@ -1,6 +1,8 @@
-# LiteBot-NEO 0.2.0
+# LiteBot-NEO 0.3.0
 
 基于 NoneBot 2 与 OneBot v11 的 QQ 工具机器人。提供本地数据处理、开发与网络工具、Minecraft 查询和群管理。菜单和状态图由 Pillow 绘制，无需 Chromium。
+
+**0.3.0 Prism**：[古典密码教学、文件结构、图层与音频分析](docs/prism.md)。从 0.2.0 升级需运行 `uv sync --locked` 安装 NumPy 与 ZXing；没有新增数据库迁移。单人禁言现同时验证发令者与机器人的 QQ 群身份。
 
 ## 新安装
 

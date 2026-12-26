@@ -19,9 +19,23 @@ _SERVICES = {
 }
 
 
+# Only signed URLs supplied by the OneBot attachment adapter, never chat text.
+_ATTACHMENT_HOSTS = frozenset(
+    {
+        "multimedia.nt.qq.com",
+        "gchat.qpic.cn",
+        "c2cpicdw.qpic.cn",
+        "grouptalk.c2c.qq.com",
+        "filetransfer.qq.com",
+    }
+)
+
+
 class PublicResolver(AbstractResolver):
     async def resolve(self, host: str, port: int = 0, family: int = socket.AF_UNSPEC):
-        if host not in _SERVICES.values() or port != 443:
+        if (
+            host not in _SERVICES.values() and host not in _ATTACHMENT_HOSTS
+        ) or port != 443:
             raise NetworkError("目标不允许")
         results = []
         for addr in await public_addresses(host):
@@ -117,6 +131,45 @@ async def _get(
                 if attempt == 2:
                     raise
         raise NetworkError("上游不可用")
+
+
+async def attachment(url: str, limit: int) -> bytes:
+    from yarl import URL
+
+    if not 1 <= len(url) <= 8192 or any(
+        c.isspace() or ord(c) < 32 or c == chr(92) for c in url
+    ):
+        raise NetworkError("附件地址无效")
+    target = URL(url, encoded=True)
+    if (
+        target.scheme != "https"
+        or target.raw_host not in _ATTACHMENT_HOSTS
+        or target.port != 443
+        or target.user is not None
+        or target.fragment
+    ):
+        raise NetworkError("附件来源不受支持")
+    async with network_slot("outbound") as config:
+        timeout = aiohttp.ClientTimeout(
+            total=config.timeout, connect=config.connect_timeout
+        )
+        async with _client().get(
+            target, timeout=timeout, allow_redirects=False
+        ) as response:
+            if (
+                response.status != 200
+                or (response.content_length or 0) > limit
+                or response.headers.get("Content-Encoding", "identity") != "identity"
+            ):
+                raise NetworkError("附件下载失败")
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(16384):
+                if len(data) + len(chunk) > limit:
+                    raise NetworkError("附件过大")
+                data.extend(chunk)
+            if not data:
+                raise NetworkError("附件为空")
+            return bytes(data)
 
 
 async def get_json(
