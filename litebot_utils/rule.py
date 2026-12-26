@@ -5,16 +5,13 @@
 包含全局管理员、群管理员、协管权限的统一管理
 """
 
-from nonebot import require
+from nonebot import get_driver, require
 from nonebot.adapters.onebot.v11 import Bot, Event, GroupMessageEvent
-from sqlalchemy import select
 
 require("nonebot_plugin_orm")
-from nonebot_plugin_orm import get_session
-
 from litebot_utils.config import ConfigManager
 from litebot_utils.event import GroupEvent, UserIDEvent
-from litebot_utils.models import GroupConfig, SubAdmin
+from litebot_utils.models import SubAdmin, get_group_config
 
 
 async def rule_switch(event: Event) -> bool:
@@ -31,12 +28,8 @@ async def rule_switch(event: Event) -> bool:
     if not isinstance(event, GroupMessageEvent):
         return True
 
-    group_id = event.group_id
-    async with get_session() as session:
-        stmt = select(GroupConfig).where(GroupConfig.group_id == group_id)
-        result = await session.execute(stmt)
-        group_config = result.scalar_one_or_none()
-        return group_config.switch if group_config else True
+    group_config = await get_group_config(event.group_id)
+    return group_config.switch if group_config else True
 
 
 async def check_global_admin(user_id: int) -> bool:
@@ -49,7 +42,10 @@ async def check_global_admin(user_id: int) -> bool:
     Returns:
         是否为全局管理员
     """
-    return user_id in ConfigManager.instance().config.admins
+    return (
+        str(user_id) in get_driver().config.superusers
+        or user_id in ConfigManager.instance().config.admins
+    )
 
 
 async def is_global_admin(event: UserIDEvent) -> bool:
@@ -125,6 +121,14 @@ async def is_event_group_admin(event: GroupEvent, bot: Bot) -> bool:
         是否拥有管理权限
     """
     return await check_group_admin(event.group_id, event.user_id, bot)
+
+
+async def may_manage(event: GroupEvent, bot: Bot, node: str) -> bool:
+    """Only explicit per-group grants supplement existing administrative roles."""
+    grants = ConfigManager.instance().config.grants.get(event.group_id, {})
+    return node in grants.get(event.user_id, set()) or await is_event_group_admin(
+        event, bot
+    )
 
 
 async def is_bot_group_admin(event: GroupEvent, bot: Bot) -> bool:

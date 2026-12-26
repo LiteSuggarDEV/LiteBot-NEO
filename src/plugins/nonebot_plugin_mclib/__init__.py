@@ -1,5 +1,7 @@
 from nonebot.plugin import PluginMetadata
 
+from litebot_utils.network import lifecycle as _lifecycle  # noqa: F401
+
 from . import player, server
 
 __all__ = ["player", "server"]

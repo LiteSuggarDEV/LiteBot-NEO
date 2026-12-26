@@ -1,3 +1,4 @@
+import asyncio
 from base64 import b64decode, b64encode
 from collections.abc import Iterable
 from json import load
@@ -12,15 +13,13 @@ require("src.plugins.menu")
 require("nonebot_plugin_orm")
 import logging
 
-import jieba
-from async_lru import alru_cache
 from nonebot_plugin_orm import get_session
 
-from litebot_utils.models import get_or_create_group_config
+from litebot_utils.models import commit_group_config, get_or_create_group_config
 from litebot_utils.rule import is_bot_group_admin, is_event_group_admin
 from src.plugins.menu.models import MatcherData
 
-jieba.initialize()
+_workers = asyncio.Semaphore(2)
 
 
 def load_bad_words() -> list[str]:
@@ -45,15 +44,9 @@ print(f"加载了{len(BAD_WORDS)} 个内置敏感词")
 def check_bad_words(
     text: str, extra_words: Iterable[str] = [], words: Iterable[str] = BAD_WORDS
 ) -> bool:
-    return len(set(jieba.cut(text)) & set(tuple(words) + tuple(extra_words))) != 0
+    import jieba
 
-
-@alru_cache(1024)
-async def is_check_enabled(group_id: int) -> bool:
-    async with get_session() as session:
-        config, _ = await get_or_create_group_config(group_id)
-        session.add(config)
-        return config.badwords_check is True
+    return not set(jieba.cut(text)).isdisjoint((*words, *extra_words))
 
 
 @on_message(priority=1, block=False).handle()
@@ -61,30 +54,30 @@ async def _(event: GroupMessageEvent, bot: Bot, matcher: Matcher):
     group_id = event.group_id
     if event.sender.role != "member":
         return
-    if not await is_check_enabled(event.group_id):
+    config, _ = await get_or_create_group_config(group_id)
+    if not config.badwords_check:
         return
-    async with get_session() as session:
-        config, _ = await get_or_create_group_config(group_id)
-        session.add(config)
-        mode = config.badwords_check_mode
-        words = []
-        match mode:
-            case "builtin":
-                pass
-            case "custom":
-                words = tuple(config.custom_badwords or [])
-            case "mixed":
-                words = BAD_WORDS + tuple(config.custom_badwords)
-        if check_bad_words(event.message.extract_plain_text(), words=words):
-            self_role = (
-                await bot.get_group_member_info(
-                    group_id=group_id, user_id=event.self_id
-                )
-            )["role"]
-            if self_role == "member":
-                return
-            await bot.delete_msg(message_id=event.message_id)
-            matcher.stop_propagation()
+    mode = config.badwords_check_mode
+    words = BAD_WORDS
+    match mode:
+        case "builtin":
+            pass
+        case "custom":
+            words = tuple(config.custom_badwords or [])
+        case "mixed":
+            words = BAD_WORDS + tuple(config.custom_badwords or [])
+    async with _workers:
+        matched = await asyncio.to_thread(
+            check_bad_words, event.message.extract_plain_text(), words=words
+        )
+    if matched:
+        self_role = (
+            await bot.get_group_member_info(group_id=group_id, user_id=event.self_id)
+        )["role"]
+        if self_role == "member":
+            return
+        await bot.delete_msg(message_id=event.message_id)
+        matcher.stop_propagation()
 
 
 @on_command(
@@ -101,24 +94,22 @@ async def _(event: GroupMessageEvent, matcher: Matcher, bot: Bot):
         return
     if not await is_bot_group_admin(event, bot):
         return
-    async with get_session() as session:
-        config, _ = await get_or_create_group_config(event.group_id)
-        session.add(config)
-        match config.badwords_check_mode:
-            case "builtin":
-                await matcher.finish("❌内置违禁词模式")
-            case "custom" | "mixed":
-                await matcher.finish(
-                    "自定义/混合违禁词模式:"
-                    + "\n".join(
-                        [
-                            b64encode(word.encode("utf-8")).decode("utf-8")
-                            for word in config.custom_badwords
-                        ]
-                        if config.custom_badwords
-                        else ["无"]
-                    )
+    config, _ = await get_or_create_group_config(event.group_id)
+    match config.badwords_check_mode:
+        case "builtin":
+            await matcher.finish("❌内置违禁词模式")
+        case "custom" | "mixed":
+            await matcher.finish(
+                "自定义/混合违禁词模式:"
+                + "\n".join(
+                    [
+                        b64encode(word.encode("utf-8")).decode("utf-8")
+                        for word in config.custom_badwords
+                    ]
+                    if config.custom_badwords
+                    else ["无"]
                 )
+            )
 
 
 @on_command(
@@ -153,7 +144,7 @@ async def _(
         session.add(config)
         if self_role == "member":
             config.badwords_check = False
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("❌Bot为普通群员")
         match arg[0]:
             case "builtin":
@@ -164,7 +155,7 @@ async def _(
                 config.badwords_check_mode = "mixed"
             case _:
                 await matcher.finish("参数错误,可用：builtin|custom|mixed")
-        await session.commit()
+        await commit_group_config(session, config)
         await matcher.finish("✔已完成操作")
 
 
@@ -200,11 +191,9 @@ async def _(
         session.add(config)
         if self_role == "member":
             config.badwords_check = False
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("❌Bot为普通群员")
-        if config.custom_badwords is None:
-            config.custom_badwords = []
-        bw_list = config.custom_badwords
+        bw_list = list(config.custom_badwords or [])
         match arg[0]:
             case "add":
                 if arg[1] not in bw_list:
@@ -214,7 +203,8 @@ async def _(
                     bw_list.remove(arg[1])
             case _:
                 await matcher.finish("❌未知操作")
-        await session.commit()
+        config.custom_badwords = bw_list
+        await commit_group_config(session, config)
         await matcher.finish("✔已完成操作")
 
 
@@ -245,7 +235,7 @@ async def _(event: GroupMessageEvent, matcher: Matcher, bot: Bot):
         session.add(config)
         if self_role == "member":
             config.badwords_check = False
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("❌Bot为普通群员")
         if arg := event.message.extract_plain_text().strip():
             match arg:
@@ -255,8 +245,7 @@ async def _(event: GroupMessageEvent, matcher: Matcher, bot: Bot):
                     config.badwords_check = False
                 case _:
                     await matcher.finish("❌ 请输入on/off")
-            is_check_enabled.cache_clear()
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("✔ 已完成操作")
         else:
             await matcher.finish("❌ 请输入on/off")

@@ -1,120 +1,180 @@
 from dataclasses import dataclass, field
 
 import nonebot
-from nonebot import get_driver
-from nonebot.log import logger
+from nonebot import get_driver, logger
+from nonebot.rule import CommandRule
+from pydantic import ValidationError
+
+from litebot_utils.cache import register_cache
+from litebot_utils.render import render_cache
 
 from .models import MatcherData, PluginData
-from .utils import cached_md_to_pic, generate_markdown_menus, get_css_path
+
+register_cache("menu", render_cache)
+
+CATEGORIES = {
+    "data": "数据处理",
+    "dev": "开发工具",
+    "network": "网络信息",
+    "calc": "数值计算",
+    "image": "图片处理",
+    "minecraft": "Minecraft",
+    "group": "群组管理",
+    "manager": "系统管理",
+    "system": "机器人与帮助",
+}
+PLUGIN_CATEGORIES = {
+    "datafunc": "data",
+    "devtools": "dev",
+    "nettools": "network",
+    "web": "network",
+    "calctools": "calc",
+    "imagetools": "image",
+    "nonebot_plugin_mclib": "minecraft",
+    "menu": "system",
+    "litebot": "system",
+}
+
+
+def enrich(item: MatcherData, plugin: str, aliases: set[str]) -> MatcherData:
+    """Infer missing metadata for legacy plugins without modifying matcher state."""
+    category = item.rm_category or PLUGIN_CATEGORIES.get(plugin, plugin)
+    permission = item.rm_permission or {
+        "manager": "global_admin",
+        "group": "sub_admin",
+    }.get(plugin, "everyone")
+    names = set(item.rm_aliases) | aliases
+    names.discard(item.command)
+    return item.model_copy(
+        update={
+            "rm_category": category,
+            "rm_permission": permission,
+            "rm_aliases": tuple(sorted(names)),
+        }
+    )
+
+
+def help_lines(item: MatcherData) -> tuple[str, ...]:
+    lines = [item.rm_desc, f"用法：{item.rm_usage or item.command}"]
+    if item.rm_aliases:
+        lines.append("别名：" + "、".join(item.rm_aliases))
+    if item.rm_related:
+        lines.append(f"所属：{item.rm_related}")
+    if item.rm_support_reply:
+        lines.append("可引用消息使用")
+    if item.rm_network:
+        lines.append("需要网络连接")
+    if item.rm_cooldown:
+        lines.append(f"冷却：{item.rm_cooldown:g} 秒")
+    if item.rm_max_length:
+        lines.append(f"输入上限：{item.rm_max_length} 字符")
+    lines.extend(f"示例：{example}" for example in item.rm_examples)
+    return tuple(lines)
+
+
+def menu_view(
+    items: list[MatcherData], mode: str, query: str
+) -> tuple[str, tuple[str, ...]]:
+    """Only accept already-authorized entries; never expose counts of hidden items."""
+    categories: dict[str, list[MatcherData]] = {}
+    for item in sorted(items, key=lambda x: (x.command.casefold(), x.rm_name)):
+        categories.setdefault(item.rm_category or "system", []).append(item)
+    ordered = [k for k in CATEGORIES if k in categories] + sorted(
+        categories.keys() - CATEGORIES.keys()
+    )
+    key = query.lstrip("/").casefold()
+    if not key and mode != "search":
+        rows = [
+            f"{i:02}    {CATEGORIES.get(k, k)}    ·    {len(categories[k])}"
+            for i, k in enumerate(ordered, 1)
+        ]
+        rows += [
+            "",
+            "/menu 1   分类详情",
+            "/help 命令   使用说明",
+            "/search 关键词   搜索工具",
+        ]
+        return "工具目录", tuple(rows)
+    if mode == "menu":
+        for i, category in enumerate(ordered, 1):
+            label = CATEGORIES.get(category, category)
+            if key in {str(i), f"{i:02}", category.casefold(), label.casefold()}:
+                return label, tuple(
+                    f"/{item.command}   {item.rm_desc}" for item in categories[category]
+                )
+    if mode == "search" and not key:
+        return "搜索工具", ("用法：/search 关键词",)
+    results = []
+    for item in items:
+        names = (item.command, item.rm_name, *item.rm_aliases)
+        if mode != "search" and any(key == name.casefold() for name in names):
+            return f"/{item.command}", help_lines(item)
+        fields = (*names, item.rm_desc, item.rm_usage or "", item.rm_related or "")
+        if mode == "search" and any(key in value.casefold() for value in fields):
+            results.append(f"/{item.command}   {item.rm_desc}")
+    return "搜索结果", tuple(sorted(results)) or ("未找到可用命令或分类",)
 
 
 @dataclass
 class MenuManager:
-    """菜单管理器"""
-
     plugins: list[PluginData] = field(default_factory=list)
 
-    def load_menus(self):
-        """加载菜单"""
-        for plugin in nonebot.get_loaded_plugins():
-            matchers = []
+    def load_menus(self) -> None:
+        self.plugins.clear()
+        for plugin in sorted(nonebot.get_loaded_plugins(), key=lambda p: p.module_name):
+            name = plugin.module_name.rsplit(".", 1)[-1].lower()
+            entries = []
             for matcher in plugin.matcher:
-                if not matcher._default_state:
+                state = matcher._default_state
+                if not state or "rm_name" not in state:
                     continue
-                matcher_info = MatcherData.model_validate(matcher._default_state)
-                logger.debug(f"加载菜单: {matcher_info.model_dump_json(indent=2)}")
-                matchers.append(matcher_info)
-            self.plugins.append(PluginData(matchers=matchers, metadata=plugin.metadata))
-        logger.info("菜单加载完成")
-
-    def print_menus(self):
-        """打印菜单（按照matcher_grouping的层级结构）"""
-        logger.info("开始打印菜单...")
-        logger.info(f"\n{'=' * 40}")
-
-        for plugin in self.plugins:
-            # 打印插件信息
-            plugin_title = (
-                f"插件: {plugin.metadata.name}"
-                if plugin.metadata
-                else "未命名插件（未读取到元数据）"
-            )
-            logger.info(plugin_title)
-            if plugin.metadata and plugin.metadata.description:
-                logger.info(f"描述: {plugin.metadata.description}")
-
-            # 先打印所有顶级菜单（没有rm_related的）
-            for group_name, matchers in plugin.matcher_grouping.items():
-                # 只处理顶级菜单（组内所有matcher都没有rm_related）
-                if all(matcher.rm_related is None for matcher in matchers):
-                    for matcher_data in matchers:
-                        logger.info(
-                            f"  - {matcher_data.rm_name}: {matcher_data.rm_desc}"
-                        )
-                        if matcher_data.rm_usage:
-                            logger.info(
-                                f"    └─ 用法:{matcher_data.rm_usage}"
-                                if matcher_data.rm_usage != ""
-                                else ""
-                            )
-
-            # 然后打印有子菜单的顶级菜单
-            for group_name, matchers in plugin.matcher_grouping.items():
-                # 跳过纯子菜单（组内所有matcher都有rm_related）
-                if all(matcher.rm_related is not None for matcher in matchers):
+                try:
+                    item = MatcherData.model_validate(state)
+                except ValidationError:
+                    logger.warning(f"忽略无效菜单项：{name}")
                     continue
+                aliases = {
+                    ".".join(cmd)
+                    for check in matcher.rule.checkers
+                    if isinstance(check.call, CommandRule)
+                    for cmd in check.call.cmds
+                }
+                entries.append(enrich(item, name, aliases))
+            if entries:
+                self.plugins.append(PluginData(entries, plugin.metadata))
 
-                has_submenu = any(
-                    any(
-                        matcher.rm_related == group_name
-                        for matcher in other_matchers
-                        if matcher.rm_related is not None
-                    )
-                    for _, other_matchers in plugin.matcher_grouping.items()
+    def visible(
+        self,
+        level: int,
+        *,
+        group: bool,
+        blocked: frozenset[str] = frozenset(),
+        network: bool = True,
+    ) -> list[MatcherData]:
+        from litebot_utils.access import LEVELS
+
+        return [
+            item
+            for plugin in self.plugins
+            for item in plugin.matchers
+            if not item.rm_hidden
+            and (group or item.rm_category != "group")
+            and (network or not item.rm_network)
+            and (
+                item.rm_category in {"group", "manager", "management"}
+                or (
+                    item.command.lower() not in blocked
+                    and "category:" + (item.rm_category or "").lower() not in blocked
                 )
-                if has_submenu:
-                    # 先打印顶级菜单自己
-                    for matcher in matchers:
-                        if matcher.rm_related is None:
-                            logger.info(f"  - {matcher.rm_name}: {matcher.rm_desc}")
-                            if matcher.rm_usage != "":
-                                logger.info(
-                                    f"    └─ 用法:{matcher.rm_usage}"
-                                    if matcher.rm_usage != ""
-                                    else ""
-                                )
-
-                    # 然后打印子菜单
-                    for other_matchers in plugin.matcher_grouping.values():
-                        for matcher in other_matchers:
-                            if matcher.rm_related == group_name:
-                                logger.info(
-                                    f"  └─ {matcher.rm_name}: {matcher.rm_desc}"
-                                )
-
-                                if matcher.rm_usage != "":
-                                    logger.info(
-                                        f"      └─ 用法:{matcher.rm_usage}"
-                                        if matcher.rm_usage != ""
-                                        else ""
-                                    )
-            logger.info(f"\n{'=' * 40}")
-        logger.info("菜单打印完成")
+            )
+            and level >= LEVELS.get(item.rm_permission or "everyone", 101)
+        ]
 
 
-menu_mamager = MenuManager()
+menu_manager = MenuManager()
+menu_mamager = menu_manager  # Historical public spelling.
 
 
 @get_driver().on_startup
 async def load_menus():
-    """加载菜单并预渲染图片"""
-    menu_mamager.load_menus()
-    menu_mamager.print_menus()
-
-    markdown_menus = generate_markdown_menus(menu_mamager.plugins)
-
-    logger.info("开始预渲染菜单图片...")
-    for md_str in markdown_menus:
-        await cached_md_to_pic(md=md_str, css_path=get_css_path("dark"))
-        await cached_md_to_pic(md=md_str, css_path=get_css_path("light"))
-    logger.info("菜单图片预渲染完成")
+    menu_manager.load_menus()

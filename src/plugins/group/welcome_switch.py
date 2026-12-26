@@ -9,8 +9,12 @@ from nonebot.params import CommandArg
 
 require("nonebot_plugin_orm")
 
-from litebot_utils.models import get_or_create_group_config, get_session
-from litebot_utils.rule import is_event_group_admin
+from litebot_utils.models import (
+    commit_group_config,
+    get_or_create_group_config,
+    get_session,
+)
+from litebot_utils.rule import may_manage
 from src.plugins.menu.models import MatcherData
 
 command_start = get_driver().config.command_start
@@ -29,7 +33,7 @@ welcome_switch = on_command(
 async def _(
     event: GroupMessageEvent, matcher: Matcher, bot: Bot, arg: Message = CommandArg()
 ):
-    if not await is_event_group_admin(event, bot):
+    if not await may_manage(event, bot, "group.config"):
         return
     """开关"""
     # 获取当前群组的开关状态
@@ -46,11 +50,11 @@ async def _(
             )
         elif str_arg in ("on", "enable", "开启"):
             group_config.welcome = True
-            await session.commit()
+            await commit_group_config(session, group_config)
             await matcher.send("✅ 成员变动提醒已开启！")
         elif str_arg in ("off", "disable", "关闭"):
             group_config.welcome = False
-            await session.commit()
+            await commit_group_config(session, group_config)
             await matcher.send("✅ 成员变动提醒已关闭！")
         else:
             await matcher.finish("⚠️ 请输入 on/off 来开启或关闭！")

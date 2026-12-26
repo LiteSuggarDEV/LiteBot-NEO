@@ -3,12 +3,38 @@ from nonebot.plugin import PluginMetadata
 
 
 class MatcherData(pydantic.BaseModel):
-    """功能模型"""
+    """Matcher state. Accept both rm_* and short keys; always dump rm_* fields."""
+
+    model_config = pydantic.ConfigDict(
+        validate_by_name=True,
+        alias_generator=pydantic.AliasGenerator(
+            validation_alias=lambda key: key.removeprefix("rm_")
+        ),
+    )
 
     rm_name: str = pydantic.Field(..., description="功能名称")
     rm_usage: str | None = pydantic.Field(default=None, description="功能用法")
     rm_desc: str = pydantic.Field(..., description="功能描述")
     rm_related: str | None = pydantic.Field(description="父级菜单", default=None)
+
+    rm_command: str | None = None
+    rm_category: str | None = None
+    rm_permission: str | None = None
+    rm_aliases: tuple[str, ...] = ()
+    rm_examples: tuple[str, ...] = ()
+    rm_hidden: bool = False
+    rm_network: bool = False
+    rm_image: bool = False
+    rm_max_length: int | None = None
+    rm_cooldown: float = 0
+    rm_support_reply: bool = False
+
+    @property
+    def command(self) -> str:
+        usage = (self.rm_usage or "").removeprefix("<REPLY>").strip()
+        return (
+            self.rm_command or (usage.split()[0] if usage else self.rm_name)
+        ).lstrip("/")
 
 
 class PluginData:

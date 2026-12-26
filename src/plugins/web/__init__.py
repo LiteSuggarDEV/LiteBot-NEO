@@ -1,6 +1,8 @@
 from nonebot.plugin import PluginMetadata
 
-from . import nslookup, send_ping, whois, wping
+from litebot_utils.network import lifecycle as _lifecycle  # noqa: F401
+
+from . import nslookup, whois
 
 __plugin_meta__ = PluginMetadata(
     name="Web功能插件插件",
@@ -11,7 +13,5 @@ __plugin_meta__ = PluginMetadata(
 
 __all__ = [
     "nslookup",
-    "send_ping",
     "whois",
-    "wping",
 ]

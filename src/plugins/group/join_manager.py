@@ -12,13 +12,15 @@ from nonebot.adapters.onebot.v11 import (
 from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot_plugin_orm import get_session
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from litebot_utils.captcha import generate_captcha
 from litebot_utils.captcha_manager import captcha_manager
 from litebot_utils.event import GroupEvent
-from litebot_utils.models import CaptchaFormat, GroupConfig, get_or_create_group_config
+from litebot_utils.models import (
+    CaptchaFormat,
+    commit_group_config,
+    get_or_create_group_config,
+)
 from litebot_utils.rule import is_bot_group_admin, is_event_group_admin
 from src.plugins.menu.models import MatcherData
 
@@ -34,7 +36,7 @@ async def captcha(
         session.add(config)
         if not await is_bot_group_admin(event, bot):
             config.auto_manage_join = False
-            await session.commit()
+            await commit_group_config(session, config)
             return
         captcha_length = config.captcha_length
         captcha_format = config.captcha_format
@@ -78,7 +80,7 @@ async def _(
         session.add(config)
         if not await is_bot_group_admin(event, bot):
             config.auto_manage_join = False
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.finish("⛔ LiteBot为普通群成员！")
     for segment in args:
         if segment.type == "at":
@@ -126,21 +128,21 @@ async def set_captcha(
                 case "length":
                     if int(value) >= 4 and int(value) <= 10:
                         config.captcha_length = int(value)
-                        await session.commit()
+                        await commit_group_config(session, config)
                         await matcher.finish(f"✅ 已设置长度为：{value}")
                     else:
                         await matcher.finish("⚠️ 请输入长度(4~10)！")
                 case "timeout":
                     if int(value) >= 1 and int(value) <= 30:
                         config.captcha_timeout = int(value)
-                        await session.commit()
+                        await commit_group_config(session, config)
                         await matcher.finish(f"✅ 已设置超时时间为：{value}")
                     else:
                         await matcher.finish("⚠️ 请输入超时(1~30) 单位：分钟！")
                 case "format":
                     if int(value) in {f.value for f in CaptchaFormat}:
                         config.captcha_format = CaptchaFormat(int(value))
-                        await session.commit()
+                        await commit_group_config(session, config)
                         format_name = CaptchaFormat(int(value)).name
                         await matcher.finish(
                             f"✅ 已设置验证码格式为：{value} ({format_name})"
@@ -179,7 +181,7 @@ async def cmd(
             if arg in ("启用", "on", "enable", "开启", "yes", "y", "true"):
                 if not await is_bot_group_admin(event, bot):
                     config.auto_manage_join = is_enable
-                    await session.commit()
+                    await commit_group_config(session, config)
                     await matcher.send("⛔ LiteBot为普通群成员，无法开启！")
                     return
                 is_enable = True
@@ -188,7 +190,7 @@ async def cmd(
             else:
                 await matcher.finish("⚠️ 请输入 on/off 来开启或关闭！")
             config.auto_manage_join = is_enable
-            await session.commit()
+            await commit_group_config(session, config)
             await matcher.send(
                 f"✅ 群组进群验证码已 {'开启' if is_enable else '关闭'} ！"
             )
@@ -211,11 +213,9 @@ async def checker(bot: Bot, event: GroupMessageEvent, matcher: Matcher):
                 MessageSegment.at(event.user_id)
                 + MessageSegment.text(f"✅ 验证成功！欢迎加入{group_name}！"),
             )
-            async with get_session() as session:
-                config, _ = await get_or_create_group_config(event.group_id)
-                session.add(config)
-                welcome_msg = config.welcome_message
-                enable_welcome = config.welcome
+            config, _ = await get_or_create_group_config(event.group_id)
+            welcome_msg = config.welcome_message
+            enable_welcome = config.welcome
             if enable_welcome:
                 await matcher.send(welcome_msg)
             await captcha_manager.remove(event.group_id, event.user_id)
@@ -276,13 +276,7 @@ async def handle_join(bot: Bot, event: GroupIncreaseNoticeEvent, matcher: Matche
     if event.user_id == event.self_id:
         return
 
-    try:
-        config, _ = await get_or_create_group_config(group_id=event.group_id)
-    except IntegrityError:
-        async with get_session() as session:
-            stmt = select(GroupConfig).where(GroupConfig.group_id == event.group_id)
-            result = await session.execute(stmt)
-            config = result.scalars().first()
+    config, _ = await get_or_create_group_config(event.group_id)
 
     if not config or not config.auto_manage_join:
         return

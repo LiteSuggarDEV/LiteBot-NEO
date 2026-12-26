@@ -126,6 +126,11 @@ async def subadmin_handler(
 
     action = arg_list[0].lower()
     group_id = event.group_id
+    if action in {"add", "set", "append", "remove", "delete", "del", "unset"}:
+        from litebot_utils.access import LEVELS, role
+
+        if await role(bot, event) < LEVELS["group_admin"]:
+            await matcher.finish("仅群管理员及以上可以修改协管名单")
 
     match action:
         case "add" | "set" | "append":

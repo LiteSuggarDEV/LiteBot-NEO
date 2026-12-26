@@ -3,7 +3,7 @@ from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, Message
 from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 
-from litebot_utils.rule import is_bot_group_admin, is_event_group_admin
+from litebot_utils.rule import is_bot_group_admin, may_manage
 from src.plugins.menu.models import MatcherData
 
 
@@ -19,7 +19,7 @@ from src.plugins.menu.models import MatcherData
 async def kick(
     bot: Bot, event: GroupMessageEvent, matcher: Matcher, args: Message = CommandArg()
 ):
-    if not await is_event_group_admin(event, bot):
+    if not await may_manage(event, bot, "group.kick"):
         return
     if not await is_bot_group_admin(event, bot):
         return

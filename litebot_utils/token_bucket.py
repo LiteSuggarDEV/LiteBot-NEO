@@ -6,11 +6,11 @@ class TokenBucket:
         self.rate = rate
         self.capacity = capacity
         self.tokens = capacity
-        self.last_refill = time.time()
+        self.last_refill = time.monotonic()
 
     def consume(self) -> bool:
         """尝试消耗一个令牌，返回是否成功"""
-        now = time.time()
+        now = time.monotonic()
         elapsed = now - self.last_refill
         self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
         self.last_refill = now
