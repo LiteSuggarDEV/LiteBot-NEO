@@ -1,3 +1,4 @@
+import asyncio
 import re
 
 from nonebot import on_command
@@ -110,25 +111,51 @@ async def _(
         return await matcher.finish("请指定要解禁的人")
 
 
+_RANK = {"member": 0, "admin": 1, "owner": 2}
+
+
+async def mute_denial(bot: Bot, event: GroupMessageEvent, target: int) -> str | None:
+    """QQ role hierarchy is independent of bot-local permissions."""
+    if target in {event.user_id, event.self_id}:
+        return "不能禁言自己或机器人自身"
+
+    async def rank(uid: int) -> int:
+        member = await bot.get_group_member_info(
+            group_id=event.group_id, user_id=uid, no_cache=True
+        )
+        return _RANK[member["role"]]
+
+    try:
+        actor, robot, subject = await asyncio.gather(
+            rank(event.user_id), rank(event.self_id), rank(target)
+        )
+    except Exception:
+        return "无法确认群身份，已取消禁言"
+    if actor <= subject:
+        return "只能禁言群身份低于自己的成员（群主 > 管理员 > 群员）"
+    if robot <= subject:
+        return "机器人群身份不高于目标，无法禁言"
+    return None
+
+
 @on_command(
     "禁言",
     aliases={"mute"},
     state=MatcherData(
         rm_name="禁言群员",
-        rm_desc="禁言指定群员（时间）",
+        rm_desc="发令者和 Bot 的 QQ 群身份均须高于被禁言者",
         rm_usage="mute @user 10(或1h 1d 1h1m,不填则默认10分钟）)",
     ).model_dump(),
 ).handle()
 async def _(
     bot: Bot, event: GroupMessageEvent, matcher: Matcher, args: Message = CommandArg()
 ):
-    if not await may_manage(event, bot, "group.mute"):
-        return
-    if not await is_bot_group_admin(event, bot):
-        return
     for segment in args:
         if segment.type == "at":
-            uid = segment.data["qq"]
+            raw = str(segment.data.get("qq", ""))
+            if not re.fullmatch(r"[1-9][0-9]{0,17}", raw):
+                return await matcher.finish("请指定一名群成员，不能选择全体成员")
+            uid = int(raw)
             break
     else:
         return await matcher.finish("请指定要禁言的人")
@@ -142,6 +169,8 @@ async def _(
         return await matcher.finish(
             f"请输入合法的时间格式: {e!s}\n支持格式: 纯数字(分钟), 1h, 1d, 1m, 1h10m, 1d1h1m"
         )
+    if reason := await mute_denial(bot, event, uid):
+        return await matcher.finish(reason)
     await bot.set_group_ban(
-        group_id=event.group_id, user_id=int(uid), duration=duration_minutes * 60
+        group_id=event.group_id, user_id=uid, duration=duration_minutes * 60
     )

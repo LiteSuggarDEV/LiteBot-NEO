@@ -34,7 +34,18 @@ class Limits(Section):
     image_capacity: int = Field(default=2, ge=1, le=100)
 
 
+class Misc(Section):
+    enabled: bool = True
+    max_file_size: int = Field(default=10485760, ge=1024, le=10485760)
+    max_concurrency: int = Field(default=2, ge=1, le=4)
+    task_timeout: float = Field(default=10, ge=1, le=30)
+    session_ttl: int = Field(default=300, ge=10, le=900)
+    max_files_per_user: int = Field(default=3, ge=1, le=10)
+    max_total_storage: int = Field(default=104857600, ge=1024, le=209715200)
+
+
 class Settings(Section):
+    misc: Misc = Misc()
     network: Network = Network()
     security: Security = Security()
     rate_limit: Limits = Limits()

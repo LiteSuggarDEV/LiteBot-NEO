@@ -36,6 +36,8 @@ required = {
     "manager",
     "group",
     "datafunc",
+    "crypto",
+    "misc",
     "menu",
     "web",
     "LiteBot",

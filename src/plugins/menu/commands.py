@@ -94,6 +94,12 @@ async def show_menu(
         else frozenset(),
         network=settings().network.enabled and not plain,
     )
+    if not settings().misc.enabled:
+        items = [
+            it
+            for it in items
+            if it.rm_category not in {"misc", "steg"} or it.command == "misc"
+        ]
     if plain:
         items = [
             it
